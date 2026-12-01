@@ -1,0 +1,192 @@
+name: Auto Release
+
+on:
+  schedule:
+    # 每天北京时间凌晨 04:00（UTC 20:00）自动检测 jay3-yy/BiliPai 最新正式版
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '指定官方版本标签（留空则自动拉取最新 Release，如 v0.11.0）'
+        required: false
+        type: string
+      force:
+        description: '即使当前仓库已发布该版本也强制重新编译覆盖'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  packages: read
+
+concurrency:
+  group: auto-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-upstream:
+    name: Check upstream release
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      tag: ${{ steps.check.outputs.tag }}
+      title: ${{ steps.check.outputs.title }}
+      upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+    steps:
+      - name: Check jay3-yy/BiliPai latest release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE_BUILD: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_TAG:-}" ]; then
+            REL_JSON=$(gh api "repos/jay3-yy/BiliPai/releases/tags/${INPUT_TAG}")
+          else
+            REL_JSON=$(gh api "repos/jay3-yy/BiliPai/releases/latest")
+          fi
+
+          TAG=$(printf '%s' "$REL_JSON" | jq -r '.tag_name')
+          TITLE=$(printf '%s' "$REL_JSON" | jq -r '.name // .tag_name')
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            echo "No upstream release found."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          UPSTREAM_SHA=$(gh api "repos/jay3-yy/BiliPai/commits/${TAG}" --jq '.sha')
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [ "${FORCE_BUILD:-false}" != "true" ] && gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists in ${{ github.repository }}. Skipping."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New release to build: ${TAG} (${UPSTREAM_SHA})"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-publish:
+    name: Build & Publish Release APK
+    needs: check-upstream
+    if: needs.check-upstream.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    env:
+      NATIVE_TARGET: "arm64-v8a"
+    steps:
+      - name: Checkout upstream release tag
+        uses: actions/checkout@v4
+        with:
+          repository: jay3-yy/BiliPai
+          ref: ${{ needs.check-upstream.outputs.tag }}
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x gradlew
+
+      - name: Inject FCM google-services.json
+        env:
+          FCM_B64: ${{ secrets.FCM }}
+        run: |
+          if [ -z "$FCM_B64" ]; then
+            echo "Missing FCM secret!" >&2
+            exit 1
+          fi
+          printf '%s' "$FCM_B64" | base64 -d > ./app/google-services.json
+
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          BILI_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          BILI_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          BILI_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$BILI_RELEASE_STORE_PASSWORD" ] || [ -z "$BILI_RELEASE_KEY_ALIAS" ] || [ -z "$BILI_RELEASE_KEY_PASSWORD" ]; then
+            echo "Release signing secrets are missing!" >&2
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "BILI_RELEASE_STORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build signed Release APK
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BILI_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          BILI_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          BILI_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          TAG: ${{ needs.check-upstream.outputs.tag }}
+          UPSTREAM_SHA: ${{ needs.check-upstream.outputs.upstream_sha }}
+        run: |
+          ./gradlew \
+            --max-workers=4 \
+            -Pbili.build.commitSha="${UPSTREAM_SHA}" \
+            -Pbili.build.gitRef="refs/tags/${TAG}" \
+            -Pbili.build.workflowRunId="${{ github.run_id }}" \
+            -Pbili.build.workflowRunUrl="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            -Pbili.build.releaseTag="${TAG}" \
+            assembleRelease
+
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check-upstream.outputs.tag }}
+          TITLE: ${{ needs.check-upstream.outputs.title }}
+          UPSTREAM_SHA: ${{ needs.check-upstream.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          APK_DIR="${{ github.workspace }}/app/build/outputs/bilipai/release"
+          DIST_DIR="${{ github.workspace }}/build/release-evidence"
+          mkdir -p "$DIST_DIR"
+
+          APK_FILES=$(find "$APK_DIR" -maxdepth 1 -name "BiliPai-*.apk" -type f)
+          if [ -z "$APK_FILES" ]; then
+            APK_FILES=$(find "${{ github.workspace }}/app/build/outputs/apk/release" -maxdepth 2 -name "*.apk" -type f)
+          fi
+          if [ -z "$APK_FILES" ]; then
+            echo "No built APK found!" >&2
+            exit 1
+          fi
+
+          while IFS= read -r apk; do
+            cp "$apk" "$DIST_DIR/"
+          done <<< "$APK_FILES"
+
+          pushd "$DIST_DIR" >/dev/null
+          sha256sum *.apk | tee checksums.txt
+          popd >/dev/null
+
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          gh api "repos/jay3-yy/BiliPai/releases/tags/${TAG}" --jq '.body // ""' > "$NOTES_FILE" || true
+          {
+            echo ""
+            echo "---"
+            echo "> 自用 FCM 推送定制签名构建 · 自动同步自官方版本 \`${TAG}\` (\`${UPSTREAM_SHA:0:7}\`)"
+          } >> "$NOTES_FILE"
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DIST_DIR"/*.apk "$DIST_DIR/checksums.txt" --repo "${{ github.repository }}" --clobber
+            gh release edit "$TAG" --repo "${{ github.repository }}" --title "$TITLE" --notes-file "$NOTES_FILE" --draft=false --latest
+          else
+            gh release create "$TAG" "$DIST_DIR"/*.apk "$DIST_DIR/checksums.txt" \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --latest
+          fi
