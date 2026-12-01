@@ -114,7 +114,7 @@ jobs:
             -Pbili.build.workflowRunId="${BILI_BUILD_WORKFLOW_RUN_ID}" \
             -Pbili.build.workflowRunUrl="${BILI_BUILD_WORKFLOW_RUN_URL}" \
             -Pbili.build.releaseTag="${BILI_BUILD_RELEASE_TAG}" \
-            assembleRelease
+            :app:assembleRelease
 
       - name: Collect APK & checksums
         run: |
