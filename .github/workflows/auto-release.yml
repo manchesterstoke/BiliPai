@@ -110,7 +110,7 @@ jobs:
           cat >> gradle.properties <<'EOF'
 
           org.gradle.jvmargs=-Xmx8192m -XX:+UseParallelGC -Dfile.encoding=UTF-8
-          kotlin.daemon.jvmargs=-Xmx4096m
+          kotlin.daemon.jvmargs=-Xmx6144m
           org.gradle.workers.max=2
           EOF
           ./gradlew \
