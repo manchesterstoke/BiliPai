@@ -164,6 +164,13 @@ jobs:
           sha256sum *.apk | tee checksums.txt
           popd >/dev/null
 
+      - name: Upload APK artifact (fallback)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bilipai-${{ needs.check-upstream.outputs.tag }}-apk
+          path: ${{ github.workspace }}/build/release-evidence/*
+          retention-days: 7
+
       - name: Publish APK to Fork Releases (for Komi Store)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -187,7 +194,7 @@ jobs:
           Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text(notes + "\n", encoding="utf-8")
           PY
 
-          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1;
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$DIST_DIR"/* --clobber --repo "${{ github.repository }}"
             gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --repo "${{ github.repository }}"
           else
