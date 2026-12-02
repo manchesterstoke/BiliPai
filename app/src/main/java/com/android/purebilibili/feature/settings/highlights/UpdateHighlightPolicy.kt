@@ -44,7 +44,12 @@ internal enum class UpdateHighlightIcon {
     PLAY_CIRCLE,
     HOME,
     TUNE,
-    AUTO_AWESOME,
+    FOLDABLE_HINGE,
+    PREDICTIVE_BACK_GESTURE,
+    VIDEO_COMPANION,
+    PLAYBACK_QUEUE,
+    CREATOR_PROFILE,
+    TOGGLE_SWITCH,
 }
 
 internal data class UpdateHighlight(
@@ -570,6 +575,85 @@ internal val updateHighlightCatalog = listOf(
         actionLabel = "离线缓存",
         icon = UpdateHighlightIcon.DOWNLOAD,
     ),
+    UpdateHighlight(
+        id = "foldable_hinge_frost_633",
+        introducedVersionCode = 634,
+        title = "折叠屏铰链磨砂动效与折痕避让",
+        description = "折叠屏展开合盖时随铰链角度呈现磨砂玻璃过渡，支持三档强度、智能单侧/对称翻折与实时预览；同步优化半折顶部标签折痕避让与悬浮竖栏内容留白。",
+        action = UpdateHighlightAction.OPEN_APPEARANCE_SETTINGS,
+        actionLabel = "外观与动效",
+        icon = UpdateHighlightIcon.FOLDABLE_HINGE,
+    ),
+    UpdateHighlight(
+        id = "gesture_back_blur_633",
+        introducedVersionCode = 634,
+        title = "手势返回模糊与顶栏玻璃间距优化",
+        description = "全部页面转场预设统一升级密度自适应真半径背景模糊，告别模糊发虚与锐字透出；统一全应用顶栏玻璃按钮间距并修复折叠瞬态选中项文字消失。",
+        action = UpdateHighlightAction.OPEN_APPEARANCE_SETTINGS,
+        actionLabel = "查看设置",
+        icon = UpdateHighlightIcon.PREDICTIVE_BACK_GESTURE,
+    ),
+    UpdateHighlight(
+        id = "tablet_video_companion_633",
+        introducedVersionCode = 634,
+        title = "大屏视频页与伴随面板动效升级",
+        description = "优化平板与折叠屏视频页窗口内全屏平滑过渡、伴随面板开合动画、视频卡片转场返回几何，以及番剧与直播大屏分栏体验。",
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        actionLabel = "播放设置",
+        icon = UpdateHighlightIcon.VIDEO_COMPANION,
+    ),
+    UpdateHighlight(
+        id = "listen_video_audio_polish_633",
+        introducedVersionCode = 634,
+        title = "听视频与连播后台体验改进",
+        description = "优化听视频大屏布局、封面流背景模糊与歌词视图，改进后台音频播放会话、合集与随机/顺序连播解析。",
+        action = UpdateHighlightAction.OPEN_LISTEN_VIDEO,
+        actionLabel = "打开听视频",
+        icon = UpdateHighlightIcon.PLAYBACK_QUEUE,
+    ),
+    UpdateHighlight(
+        id = "card_up_space_shortcut_633",
+        introducedVersionCode = 634,
+        title = "视频卡片点击 UP 主名直达主页",
+        description = "首页推荐流新增「点击视频卡片 UP 主名」开关，开启后轻点卡片作者名即可直接进入对应 UP 主空间。",
+        action = UpdateHighlightAction.OPEN_HOME_SETTINGS,
+        actionLabel = "首页设置",
+        icon = UpdateHighlightIcon.CREATOR_PROFILE,
+    ),
+    UpdateHighlight(
+        id = "liquid_switch_edge_tap_634",
+        introducedVersionCode = 634,
+        title = "修复液态玻璃开关点按",
+        description = "恢复 v0.11.1 的触摸处理，解决设置开关需要多次点按的问题。",
+        icon = UpdateHighlightIcon.TOGGLE_SWITCH,
+    ),
+    UpdateHighlight(
+        id = "foldable_hinge_unfold_fix_635",
+        introducedVersionCode = 635,
+        title = "折叠屏铰链动效修复与诊断增强",
+        description = "修复部分折叠屏铰链磨砂失效、仅顶栏遮蔽与半折全展封面闪现问题；动效预览卡片新增实时硬件状态与一键复制诊断快照。",
+        action = UpdateHighlightAction.OPEN_APPEARANCE_SETTINGS,
+        actionLabel = "外观与动效",
+        icon = UpdateHighlightIcon.FOLDABLE_HINGE,
+    ),
+    UpdateHighlight(
+        id = "foldable_large_screen_parity_635",
+        introducedVersionCode = 635,
+        title = "番剧、直播与消息中心折叠屏适配",
+        description = "补齐视频影院侧栏、番剧大屏与消息中心双栏视差，优化短视频流与直播间跨姿态连续播放，并为消息子页、热搜与赛事页补齐大屏宽度收敛。",
+        action = UpdateHighlightAction.OPEN_SETTINGS,
+        actionLabel = "查看设置",
+        icon = UpdateHighlightIcon.VIDEO_COMPANION,
+    ),
+    UpdateHighlight(
+        id = "player_backdrop_resume_635",
+        introducedVersionCode = 635,
+        title = "播放背景采样与液态玻璃控件优化",
+        description = "优化视频播放页背景采样与续播提示，改进液态玻璃控件点按响应，并同步优化 UP 主空间投稿与点赞列表加载。",
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        actionLabel = "播放设置",
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
+    ),
 )
 
 internal data class UpdateHighlightHistory(
@@ -605,16 +689,17 @@ internal fun latestReleaseHighlights(versionCode: Int, catalog: List<UpdateHighl
     return available.filter { it.introducedVersionCode == latest }.take(MAX_RELEASE_HIGHLIGHTS)
 }
 
-/** Resolves only the latest release's pending highlights so each version update cleanly replaces older previews. */
+/** An unseen highlight opens the latest release's full list of eligible highlights. */
 internal fun resolveAutomaticReleaseHighlights(
     versionCode: Int,
     pendingIds: Set<String>,
     settings: AppThemeSettings,
     catalog: List<UpdateHighlight> = updateHighlightCatalog,
-): List<UpdateHighlight> = latestReleaseHighlights(versionCode, catalog).filter {
-    it.id in pendingIds &&
-        canPreviewUpdateHighlight(it, settings) &&
-        !isUpdateHighlightAlreadyEnabled(it, settings)
+): List<UpdateHighlight> {
+    val highlights = latestReleaseHighlights(versionCode, catalog).filter {
+        canPreviewUpdateHighlight(it, settings) && !isUpdateHighlightAlreadyEnabled(it, settings)
+    }
+    return if (highlights.any { it.id in pendingIds }) highlights else emptyList()
 }
 
 /** 去掉 `-debug` / `-dev` / `-smooth` 等构建变体后缀，返回面向用户的纯净展示版本号。 */
