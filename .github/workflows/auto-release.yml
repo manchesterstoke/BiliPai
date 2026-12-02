@@ -10,6 +10,11 @@ on:
         description: '指定官方 Release 标签（留空自动获取最新正式版）'
         required: false
         default: ''
+      force_rebuild:
+        description: '若当前仓库已存在同名 Release，是否强制重编覆盖'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -31,6 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.tag }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
         run: |
           set -euo pipefail
           if [ -n "$INPUT_TAG" ]; then
@@ -47,11 +53,11 @@ jobs:
             exit 0
           fi
 
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+          if [ "$FORCE_REBUILD" != "true" ] && gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "Release $TAG already exists in ${{ github.repository }}, skipping."
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Release $TAG not yet published in fork, will build."
+            echo "Release $TAG will be built (force_rebuild=$FORCE_REBUILD)."
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -68,6 +74,29 @@ jobs:
         with:
           repository: jay3-yy/BiliPai
           ref: ${{ needs.check-upstream.outputs.tag }}
+
+      - name: Patch BiliPaiFirebaseMessagingService (fix FCM onDestroy cancel race)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/main/java/com/android/purebilibili/core/push/fcm/BiliPaiFirebaseMessagingService.kt")
+          if not p.exists():
+              print("BiliPaiFirebaseMessagingService.kt not found, skipping patch.")
+          else:
+              src = p.read_text(encoding="utf-8")
+              if "serviceScope.launch {" in src:
+                  if "import kotlinx.coroutines.runBlocking" not in src:
+                      src = src.replace(
+                          "import kotlinx.coroutines.launch\n",
+                          "import kotlinx.coroutines.launch\nimport kotlinx.coroutines.runBlocking\n",
+                          1,
+                      )
+                  src = src.replace("serviceScope.launch {", "runBlocking(Dispatchers.IO) {")
+                  p.write_text(src, encoding="utf-8")
+                  print("Patched BiliPaiFirebaseMessagingService.kt to use synchronous runBlocking(Dispatchers.IO).")
+              else:
+                  print("Already fixed upstream or pattern not present, skipping patch.")
+          PY
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -158,7 +187,12 @@ jobs:
           Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text(notes + "\n", encoding="utf-8")
           PY
 
-          gh release create "$RELEASE_TAG" "$DIST_DIR"/* \
-            --repo "${{ github.repository }}" \
-            --title "$RELEASE_TAG" \
-            --notes-file "$RUNNER_TEMP/release-notes.md"
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1;
+            gh release upload "$RELEASE_TAG" "$DIST_DIR"/* --clobber --repo "${{ github.repository }}"
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --repo "${{ github.repository }}"
+          else
+            gh release create "$RELEASE_TAG" "$DIST_DIR"/* \
+              --repo "${{ github.repository }}" \
+              --title "$RELEASE_TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
