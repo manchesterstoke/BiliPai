@@ -2,8 +2,8 @@ name: Auto Sync & Build Official Release
 
 on:
   schedule:
-    # 每天北京时间 04:00 自动检查上游官方新 Release
-    - cron: '0 20 * * *'
+    # 每 4 小时的第 19 分钟自动检查上游官方新 Release（北京时间 00:19 / 04:19 / 08:19 / 12:19 / 16:19 / 20:19）
+    - cron: '19 */4 * * *'
   workflow_dispatch:
     inputs:
       tag:
